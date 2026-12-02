@@ -77,4 +77,17 @@ public class SubjectService implements  ISubjectService {
         subjectRepository.delete(subject);
         log.info("Deleted subject: {}", subject.getName());
     }
+
+    @Override
+    @Transactional
+    public SubjectDTO updateSubject(UUID id, SubjectCreateDTO request) {
+        Subject subject = subjectRepository.findById(id)
+                .orElseThrow(() -> new EntityNotFoundException("Subject not found with ID: " + id));
+        if (!request.getName().equals(subject.getName()) && subjectRepository.existsByName(request.getName())) {
+            throw new IllegalArgumentException("Subject name already exists");
+        }
+        subject.setName(request.getName());
+        subject.setDepartment(request.getDepartment());
+        return subjectMapper.toDTO(subject);
+    }
 }

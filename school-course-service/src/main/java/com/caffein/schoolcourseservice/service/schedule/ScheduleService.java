@@ -1,5 +1,8 @@
 package com.caffein.schoolcourseservice.service.schedule;
 
+import java.util.Comparator;
+import java.util.Optional;
+import com.caffein.schoolcourseservice.model.DayOfWeek;
 import com.caffein.schoolcourseservice.dto.schedule.ScheduleCreateDTO;
 import com.caffein.schoolcourseservice.dto.schedule.ScheduleDTO;
 import com.caffein.schoolcourseservice.dto.schedule.mapper.ScheduleMapper;
@@ -107,5 +110,29 @@ public class ScheduleService implements IScheduleService {
     private boolean hasTimeConflict(ScheduleCreateDTO newSchedule, Schedule existingSchedule) {
         return !(newSchedule.getEndTime().isBefore(existingSchedule.getStartTime()) ||
                 newSchedule.getStartTime().isAfter(existingSchedule.getEndTime()));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ScheduleDTO> findSchedule(UUID id) {
+        return scheduleRepository.findById(id).map(scheduleMapper::toDTO);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ScheduleDTO> courseSchedules(UUID courseId) {
+        if (!courseRepository.existsById(courseId)) {
+            throw new EntityNotFoundException("Course not found with ID: " + courseId);
+        }
+        return scheduleRepository.findByCourseId(courseId).stream().map(scheduleMapper::toDTO)
+                .sorted(Comparator.comparing(ScheduleDTO::getDayOfWeek)
+                        .thenComparing(ScheduleDTO::getStartTime).thenComparing(ScheduleDTO::getId)).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ScheduleDTO> daySchedules(DayOfWeek day) {
+        return scheduleRepository.findByDayOfWeek(day).stream().map(scheduleMapper::toDTO)
+                .sorted(Comparator.comparing(ScheduleDTO::getStartTime).thenComparing(ScheduleDTO::getId)).toList();
     }
 }

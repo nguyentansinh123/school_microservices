@@ -12,4 +12,6 @@ public interface ISubjectService {
     List<SubjectDTO> getAllSubjects();
     SubjectDTO getSubjectById(UUID id);
     void deleteSubject(UUID id);
+
+    SubjectDTO updateSubject(UUID id, SubjectCreateDTO request);
 }

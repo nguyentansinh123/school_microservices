@@ -1,5 +1,7 @@
 package com.caffein.studentservice.repository;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 import com.caffein.studentservice.model.Enrollment;
@@ -25,4 +27,6 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, UUID> {
     boolean existsByStudentIdAndCourseId(UUID studentId, UUID courseId);
 
     long countByCourseId(UUID courseId);
+
+    Page<Enrollment> findByCourseIdOrderById(UUID courseId, Pageable pageable);
 }

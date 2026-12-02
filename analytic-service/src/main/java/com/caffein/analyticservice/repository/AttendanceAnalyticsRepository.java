@@ -25,4 +25,6 @@ public interface AttendanceAnalyticsRepository extends JpaRepository<AttendanceA
 
     @Query("SELECT SUM(a.absentCount) FROM AttendanceAnalytics a WHERE a.date = :date")
     Long getTotalAbsencesByDate(@Param("date") LocalDate date);
+
+    List<AttendanceAnalytics> findByCourseIdAndDateBetweenOrderByDateAsc(UUID courseId, LocalDate start, LocalDate end);
 }

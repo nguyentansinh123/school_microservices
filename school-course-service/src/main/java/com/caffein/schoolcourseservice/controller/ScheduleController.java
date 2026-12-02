@@ -1,6 +1,8 @@
 package com.caffein.schoolcourseservice.controller;
 
 
+import com.caffein.schoolcourseservice.model.DayOfWeek;
+import java.util.List;
 import com.caffein.schoolcourseservice.dto.schedule.ScheduleCreateDTO;
 import com.caffein.schoolcourseservice.dto.schedule.ScheduleDTO;
 import com.caffein.schoolcourseservice.service.schedule.IScheduleService;
@@ -45,5 +47,20 @@ public class ScheduleController {
             @Valid @RequestBody ScheduleCreateDTO updateDTO) {
         ScheduleDTO updatedSchedule = scheduleService.updateSchedule(id, updateDTO);
         return ResponseEntity.ok(updatedSchedule);
+    }
+
+    @GetMapping("/schedules/{id}")
+    public ResponseEntity<ScheduleDTO> findSchedule(@PathVariable UUID id) {
+        return ResponseEntity.of(scheduleService.findSchedule(id));
+    }
+
+    @GetMapping("/courses/{courseId}/schedules")
+    public List<ScheduleDTO> courseSchedules(@PathVariable UUID courseId) {
+        return scheduleService.courseSchedules(courseId);
+    }
+
+    @GetMapping("/schedules")
+    public List<ScheduleDTO> daySchedules(@RequestParam DayOfWeek day) {
+        return scheduleService.daySchedules(day);
     }
 }

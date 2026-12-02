@@ -49,4 +49,9 @@ public class SubjectController {
         subjectService.deleteSubject(id);
         return ResponseEntity.noContent().build();
     }
+
+    @PutMapping("/{id}")
+    public SubjectDTO updateSubject(@PathVariable UUID id, @Valid @RequestBody SubjectCreateDTO request) {
+        return subjectService.updateSubject(id, request);
+    }
 }

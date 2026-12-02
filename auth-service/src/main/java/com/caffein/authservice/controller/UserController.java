@@ -1,5 +1,7 @@
 package com.caffein.authservice.controller;
 
+import java.util.List;
+import org.springframework.security.core.GrantedAuthority;
 import com.caffein.authservice.model.User;
 import com.caffein.authservice.request.roleRequest.UserRoleUpdateRequest;
 import com.caffein.authservice.request.userRequest.ChangePasswordRequest;
@@ -77,4 +79,19 @@ public class UserController {
         return ((User) principal.getPrincipal()).getId();
     }
 
+    public record MyProfile(String id, String firstName, String lastName, String email,
+                            String phoneNumber, String profilePictureUrl) {}
+
+    @GetMapping("/me")
+    public MyProfile profile(Authentication authentication) {
+        User user = (User) authentication.getPrincipal();
+        return new MyProfile(user.getId(), user.getFirstName(), user.getLastName(),
+                user.getEmail(), user.getPhoneNumber(), user.getProfilePictureUrl());
+    }
+
+    @GetMapping("/me/authorities")
+    public List<String> authorities(Authentication authentication) {
+        return authentication.getAuthorities().stream().map(GrantedAuthority::getAuthority)
+                .distinct().sorted().toList();
+    }
 }

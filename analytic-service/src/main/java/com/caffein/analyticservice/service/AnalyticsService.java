@@ -1,6 +1,7 @@
 package com.caffein.analyticservice.service;
 
 
+import java.util.Optional;
 import jakarta.persistence.EntityManager;
 import com.caffein.analyticservice.dto.AttendanceAnalyticsDTO;
 import com.caffein.analyticservice.dto.DashboardSummaryDTO;
@@ -251,5 +252,16 @@ public class AnalyticsService {
                 .createdAt(entity.getCreatedAt())
                 .updatedAt(entity.getUpdatedAt())
                 .build();
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<EnrollmentAnalyticsDTO> courseEnrollments(UUID courseId) {
+        return enrollmentAnalyticsRepository.findByCourseId(courseId).map(this::toEnrollmentDTO);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AttendanceAnalyticsDTO> courseAttendance(UUID courseId, LocalDate start, LocalDate end) {
+        return attendanceAnalyticsRepository.findByCourseIdAndDateBetweenOrderByDateAsc(courseId, start, end)
+                .stream().map(this::toAttendanceDTO).toList();
     }
 }

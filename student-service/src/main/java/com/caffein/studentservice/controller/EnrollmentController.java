@@ -1,5 +1,7 @@
 package com.caffein.studentservice.controller;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import com.caffein.studentservice.dto.EnrollmentDTO;
 import com.caffein.studentservice.dto.SubjectDTO;
 import com.caffein.studentservice.request.EnrollmentRequest;
@@ -51,5 +53,15 @@ public class EnrollmentController {
     public ResponseEntity<List<SubjectDTO>> getAllSubjects() {
         List<SubjectDTO> subjects = enrollmentService.getAllSubjects();
         return ResponseEntity.ok(subjects);
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<EnrollmentDTO> findEnrollment(@PathVariable UUID id) {
+        return ResponseEntity.of(enrollmentService.findEnrollment(id));
+    }
+
+    @GetMapping("/courses/{courseId}")
+    public Page<EnrollmentDTO> courseRoster(@PathVariable UUID courseId, Pageable pageable) {
+        return enrollmentService.courseRoster(courseId, pageable);
     }
 }

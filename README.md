@@ -9,6 +9,26 @@ A comprehensive, distributed educational management platform built with **Java 2
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.7-brightgreen.svg)](https://spring.io/projects/spring-boot)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+## Tra cứu qua API Gateway
+
+Gọi các route dưới đây bằng `GET` trên cổng `4004` với header `Authorization: Bearer <access-token>`. Các ID của lớp, đăng ký và lịch học có định dạng UUID.
+
+| Route | Kết quả |
+|---|---|
+| `/users/me` | Hồ sơ của tài khoản đang đăng nhập |
+| `/users/me/authorities` | Danh sách tên vai trò và quyền hiệu lực, đã loại trùng |
+| `/enrollments/{id}` | Chi tiết một đăng ký học, gồm trạng thái và học kỳ |
+| `/enrollments/courses/{courseId}?page=0&size=20` | Danh sách đăng ký của lớp, gồm cả đăng ký đã rút. Trang đầu là 0 |
+| `/courses/{courseId}/schedules` | Thời khóa biểu của lớp, sắp xếp theo thứ và giờ bắt đầu |
+| `/schedules/{id}` | Chi tiết buổi học, gồm phòng và khung giờ |
+| `/schedules?day=MONDAY` | Lịch các lớp cùng thứ, sắp xếp theo giờ bắt đầu |
+| `/analytics/courses/{courseId}/enrollments` | Thống kê đăng ký của lớp đã được Kafka consumer tổng hợp |
+| `/analytics/courses/{courseId}/attendance?startDate=2026-01-01&endDate=2026-01-31` | Thống kê điểm danh theo ngày, bao gồm cả hai ngày biên |
+
+Dùng `PUT /subjects/{id}` với JSON chứa `name` và `department` để cập nhật môn học.
+
+Tra cứu chi tiết theo ID trả `404` khi chưa có dữ liệu. Lịch của lớp đã tồn tại nhưng chưa có buổi học trả `[]`. Báo cáo điểm danh trả `400` nếu ngày kết thúc đứng trước ngày bắt đầu.
+
 ## 📋 Table of Contents
 
 - [System Architecture](#-system-architecture)

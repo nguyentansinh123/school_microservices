@@ -1,5 +1,8 @@
 package com.caffein.studentservice.service.enrollmentService;
 
+import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import com.caffein.studentservice.dto.EnrollmentDTO;
 import com.caffein.studentservice.dto.SubjectDTO;
 import com.caffein.studentservice.grpc.CourseInformationServiceGrpc;
@@ -185,5 +188,17 @@ public class EnrollmentService implements IEnrollmentService {
             log.error("gRPC error while fetching subjects: {}", e.getStatus());
             throw new IllegalStateException("Failed to retrieve subjects. Please try again later.", e);
         }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<EnrollmentDTO> findEnrollment(UUID id) {
+        return enrollmentRepository.findById(id).map(enrollmentMapper::toDTO);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<EnrollmentDTO> courseRoster(UUID courseId, Pageable pageable) {
+        return enrollmentRepository.findByCourseIdOrderById(courseId, pageable).map(enrollmentMapper::toDTO);
     }
 }
