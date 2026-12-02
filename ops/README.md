@@ -1,6 +1,5 @@
-# Vận hành cụm dữ liệu trường học
-
-## Khởi động trên máy phát triển
+# Cách chạy
+## Khởi động trên máy
 
 Cần Docker Compose, Java 21 và Maven. Chạy từ thư mục gốc repo. Chọn mật khẩu PostgreSQL riêng, dùng cùng giá trị khi restore. Các cổng host chỉ bind loopback.
 
