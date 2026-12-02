@@ -1,6 +1,6 @@
 # 🎓 School Microservices Management System
 
-Cụm dữ liệu local gồm Kafka KRaft, PostgreSQL/Citus và Redis. Hướng dẫn khởi động, kiểm tra sự cố và phục hồi nằm trong [runbook vận hành](ops/README.md).
+Cụm dữ liệu local gồm Kafka KRaft, PostgreSQL/Citus và Redis. Hướng dẫn khởi động, kiểm tra sự cố và phục hồi nằm trong [runbook](ops/README.md).
 
 
 A comprehensive, distributed educational management platform built with **Java 21** and **Spring Boot 3.5**. This project showcases a modern microservices architecture designed for scalability, high-performance, and maintainability in educational institutions.
