@@ -13,6 +13,7 @@ import java.util.UUID;
 @Builder
 public class EnrollmentEvent {
     private UUID enrollmentId;
+    private UUID eventId;
     private UUID studentId;
     private UUID courseId;
     private String courseName;

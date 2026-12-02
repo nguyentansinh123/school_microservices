@@ -14,6 +14,7 @@ import java.util.UUID;
 @Builder
 public class AttendanceRecordedEvent {
     private UUID attendanceId;
+    private UUID eventId;
     private UUID studentId;
     private UUID courseId;
     private String courseName;

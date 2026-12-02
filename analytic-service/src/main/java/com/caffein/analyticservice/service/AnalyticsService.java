@@ -1,6 +1,7 @@
 package com.caffein.analyticservice.service;
 
 
+import jakarta.persistence.EntityManager;
 import com.caffein.analyticservice.dto.AttendanceAnalyticsDTO;
 import com.caffein.analyticservice.dto.DashboardSummaryDTO;
 import com.caffein.analyticservice.dto.EnrollmentAnalyticsDTO;
@@ -34,8 +35,18 @@ public class AnalyticsService {
     private final AttendanceAnalyticsRepository attendanceAnalyticsRepository;
     private final StudentAnalyticsRepository studentAnalyticsRepository;
 
+    private final EntityManager entities;
+
+    private boolean alreadyProcessed(UUID id) {
+        if (id == null) return false; // Older producers supplied no event ID.
+        if (entities.find(ProcessedEvent.class, id) != null) return true;
+        entities.persist(new ProcessedEvent(id));
+        return false;
+    }
+
     @Transactional
     public void processEnrollmentEvent(EnrollmentEvent event) {
+        if (alreadyProcessed(event.getEventId())) return;
         log.info("Processing enrollment event for course: {}", event.getCourseId());
 
         EnrollmentAnalytics analytics = enrollmentAnalyticsRepository.findByCourseId(event.getCourseId())
@@ -77,6 +88,7 @@ public class AnalyticsService {
 
     @Transactional
     public void processAttendanceEvent(AttendanceRecordedEvent event) {
+        if (alreadyProcessed(event.getEventId())) return;
         log.info("Processing attendance event for course: {} on date: {}", event.getCourseId(), event.getDate());
 
         AttendanceAnalytics analytics = attendanceAnalyticsRepository

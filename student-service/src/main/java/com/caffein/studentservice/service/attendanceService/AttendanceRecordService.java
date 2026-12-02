@@ -14,7 +14,7 @@ import com.caffein.studentservice.service.emailService.EmailService;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.kafka.core.KafkaTemplate;
+import com.caffein.studentservice.kafka.EventOutbox;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,7 +36,7 @@ public class AttendanceRecordService implements IAttendanceRecordService {
     private final EnrollmentRepository enrollmentRepository;
     private final AttendanceRecordMapper attendanceRecordMapper;
     private final EmailService emailService;
-    private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final EventOutbox outbox;
 
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("MMMM dd, yyyy");
     private static final int ABSENCE_WARNING_THRESHOLD = 3;
@@ -277,6 +277,6 @@ public class AttendanceRecordService implements IAttendanceRecordService {
             "date", record.getDate(),
             "status", record.getStatus().name()
         );
-        kafkaTemplate.send("attendance-events", event);
+        outbox.enqueue("attendance-events", event);
     }
 }

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Run from the repository root. Stop external application writers before backup.
+set -euo pipefail
+umask 077
+mode=${1:?backup or restore}
+dir=${2:?snapshot directory}
+nodes=(coordinator worker1 worker2 kafka1 kafka2 kafka3)
+path_for() {
+  case "$1" in
+    kafka*) echo /tmp/kraft-combined-logs ;;
+    *) echo /var/lib/postgresql/data ;;
+  esac
+}
+run_volume() {
+  docker compose run -T --rm --no-deps --user 0 --entrypoint sh "$1" -ec "$2" sh "$(path_for "$1")"
+}
+
+case "$mode" in
+  backup)
+    mkdir "$dir"
+    running=$(docker compose ps --services --status running)
+    for node in "${nodes[@]}"; do
+      grep -Fxq "$node" <<< "$running" || { echo "$node must be running" >&2; exit 1; }
+    done
+    trap 'docker compose start "${nodes[@]}" >&2' EXIT
+    docker compose stop -t 90 "${nodes[@]}"
+    for node in "${nodes[@]}"; do
+      run_volume "$node" 'cd "$1"; tar -cpf - .' | gzip > "$dir/$node.tar.gz"
+    done
+    (cd "$dir"; sha256sum *.tar.gz > SHA256SUMS)
+    ;;
+  restore)
+    (cd "$dir"; sha256sum --strict -c SHA256SUMS)
+    for node in "${nodes[@]}"; do
+      (cd "$dir"; grep -Eq "^[a-f0-9]{64}  $node.tar.gz$" SHA256SUMS)
+      gzip -t "$dir/$node.tar.gz"
+      run_volume "$node" 'test -z "$(ls -A "$1")"'
+    done
+    for node in "${nodes[@]}"; do
+      gzip -dc "$dir/$node.tar.gz" | run_volume "$node" 'cd "$1"; tar -xpf -'
+    done
+    docker compose up -d
+    ;;
+  *) echo "usage: ops/snapshot {backup|restore} DIRECTORY" >&2; exit 2 ;;
+esac

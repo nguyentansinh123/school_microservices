@@ -1,5 +1,6 @@
 package com.caffein.authservice;
 
+import org.springframework.scheduling.annotation.EnableScheduling;
 import com.caffein.authservice.model.Permission;
 import com.caffein.authservice.model.Role;
 import com.caffein.authservice.model.User;
@@ -16,6 +17,7 @@ import org.springframework.util.CollectionUtils;
 import java.util.ArrayList;
 import java.util.List;
 
+@EnableScheduling
 @SpringBootApplication
 public class AuthServiceApplication {
 
