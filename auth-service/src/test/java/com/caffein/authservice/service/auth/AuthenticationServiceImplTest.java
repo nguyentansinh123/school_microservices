@@ -1,6 +1,7 @@
 package com.caffein.authservice.service.auth;
 
 import com.caffein.authservice.config.jwtConfig.JwtService;
+import com.caffein.authservice.kafka.producer.UserProducer;
 import com.caffein.authservice.exception.BusinessException;
 import com.caffein.authservice.model.Role;
 import com.caffein.authservice.model.User;
@@ -39,6 +40,9 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @DisplayName("AuthenticationServiceImpl Unit Tests")
 class AuthenticationServiceImplTest {
+
+    @Mock
+    private UserProducer userProducer;
 
     @Mock
     private AuthenticationManager authenticationManager;
@@ -186,6 +190,7 @@ class AuthenticationServiceImplTest {
             assertThat(result.getRoles().get(0).getName()).isEqualTo("ROLE_USER");
 
             ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+            verify(userProducer).enqueueRegistration(any(User.class));
             verify(userRepository).save(userCaptor.capture());
             User capturedUser = userCaptor.getValue();
             assertThat(capturedUser.getRoles()).contains(userRole);
@@ -349,6 +354,7 @@ class AuthenticationServiceImplTest {
             assertThat(result.getRoles().get(0).getName()).isEqualTo("ROLE_STUDENT");
 
             verify(roleRepository).findByName("ROLE_STUDENT");
+            verify(userProducer).enqueueRegistration(any(User.class));
             verify(userRepository).save(any(User.class));
             verify(roleRepository).save(studentRole);
         }
@@ -446,6 +452,7 @@ class AuthenticationServiceImplTest {
             assertThat(result.getRoles().get(0).getName()).isEqualTo("ROLE_TEACHER");
 
             verify(roleRepository).findByName("ROLE_TEACHER");
+            verify(userProducer).enqueueRegistration(any(User.class));
             verify(userRepository).save(any(User.class));
             verify(roleRepository).save(teacherRole);
         }

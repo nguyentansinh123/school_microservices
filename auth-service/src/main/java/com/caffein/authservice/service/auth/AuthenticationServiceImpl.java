@@ -34,6 +34,7 @@ import static com.caffein.authservice.exception.ErrorCode.*;
 public class AuthenticationServiceImpl implements AuthenticationService {
 
     private final AuthenticationManager authenticationManager;
+    private final UserProducer userProducer;
     private final JwtService jwtService;
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -80,6 +81,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
         this.roleRepository.save(userRole);
 
+        userProducer.enqueueRegistration(savedUser);
         return savedUser;
     }
 
@@ -105,6 +107,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
         this.roleRepository.save(userRole);
 
+        userProducer.enqueueRegistration(savedUser);
         return savedUser;
     }
 
@@ -130,6 +133,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
         this.roleRepository.save(userRole);
 
+        userProducer.enqueueRegistration(savedUser);
         return savedUser;
     }
 

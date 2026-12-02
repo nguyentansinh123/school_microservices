@@ -1,5 +1,6 @@
 package com.caffein.analyticservice.controller;
 
+import com.caffein.analyticservice.service.DashboardCache;
 import com.caffein.analyticservice.dto.AttendanceAnalyticsDTO;
 import com.caffein.analyticservice.dto.DashboardSummaryDTO;
 import com.caffein.analyticservice.dto.EnrollmentAnalyticsDTO;
@@ -24,10 +25,12 @@ public class AnalyticsController {
 
     private final AnalyticsService analyticsService;
 
+    private final DashboardCache dashboardCache;
+
     @GetMapping("/dashboard")
     @Operation(summary = "Get dashboard summary with key metrics")
     public ResponseEntity<DashboardSummaryDTO> getDashboardSummary() {
-        return ResponseEntity.ok(analyticsService.getDashboardSummary());
+        return ResponseEntity.ok(dashboardCache.summary());
     }
 
     @GetMapping("/enrollments")

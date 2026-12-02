@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+# libpq uses this file for Citus connections even after restoring PGDATA.
+escaped=$(printf '%s' "$POSTGRES_PASSWORD" | sed 's/[\\:]/\\&/g')
+umask 077
+for peer in coordinator worker1 worker2; do
+    printf '%s:5432:*:postgres:%s\n' "$peer" "$escaped"
+done > /var/lib/postgresql/.pgpass
+chown postgres:postgres /var/lib/postgresql/.pgpass
+exec docker-entrypoint.sh postgres

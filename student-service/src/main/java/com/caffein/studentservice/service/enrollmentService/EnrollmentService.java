@@ -19,6 +19,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.grpc.client.GrpcChannelFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.caffein.studentservice.kafka.EventOutbox;
+import java.util.HashMap;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -36,13 +38,30 @@ public class EnrollmentService implements IEnrollmentService {
 
     private final CourseInformationServiceGrpc.CourseInformationServiceBlockingStub courseInformationServiceBlockingStub;
 
+    private final EventOutbox outbox;
+
+    private void publishEnrollment(Enrollment enrollment, Integer capacity) {
+        var fields = new HashMap<String, Object>();
+        fields.put("courseId", enrollment.getCourseId());
+        fields.put("enrollmentId", enrollment.getId());
+        fields.put("studentId", enrollment.getStudent().getId());
+        fields.put("courseName", enrollment.getCourseName());
+        fields.put("academicYear", enrollment.getAcademicYear());
+        fields.put("semester", enrollment.getSemester());
+        fields.put("status", enrollment.getStatus().name());
+        fields.put("maxCapacity", capacity);
+        outbox.enqueue("enrollment-events", fields);
+    }
+
     public EnrollmentService(
+            EventOutbox outbox,
             EnrollmentRepository enrollmentRepository,
             StudentRepository studentRepository,
             EnrollmentMapper enrollmentMapper,
             @Value("${school.course.service.address:localhost}") String serverAddress,
             @Value("${school.course.service.grpc.port:4312}") int serverPort) {
         this.enrollmentRepository = enrollmentRepository;
+        this.outbox = outbox;
         this.studentRepository = studentRepository;
         this.enrollmentMapper = enrollmentMapper;
 
@@ -94,6 +113,7 @@ public class EnrollmentService implements IEnrollmentService {
             Enrollment savedEnrollment = enrollmentRepository.save(enrollment);
             log.info("Successfully enrolled student {} in course {}", student.getId(), request.getCourseId());
 
+            publishEnrollment(savedEnrollment, courseResponse.getMaxCapacity());
             return enrollmentMapper.toDTO(savedEnrollment);
         } catch (StatusRuntimeException e) {
             log.error("gRPC error while fetching course info for courseId {}: {}", request.getCourseId(), e.getStatus());
@@ -107,7 +127,7 @@ public class EnrollmentService implements IEnrollmentService {
     public void unenrollStudent(UUID studentId, UUID enrollmentId) {
         log.info("Unenrolling student {} from enrollment {}", studentId, enrollmentId);
 
-        Enrollment enrollment = enrollmentRepository.findById(enrollmentId)
+        Enrollment enrollment = enrollmentRepository.findForWithdrawal(enrollmentId)
                 .orElseThrow(() -> new EntityNotFoundException("Enrollment not found with ID: " + enrollmentId));
 
         // Verify the enrollment belongs to the student
@@ -120,8 +140,10 @@ public class EnrollmentService implements IEnrollmentService {
             throw new IllegalStateException("Cannot unenroll from a completed course");
         }
 
+        if (enrollment.getStatus() == Enrollment.EnrollmentStatus.WITHDRAWN) return;
         enrollment.setStatus(Enrollment.EnrollmentStatus.WITHDRAWN);
         enrollmentRepository.save(enrollment);
+        publishEnrollment(enrollment, null);
 
         log.info("Successfully unenrolled student {} from course {}",
                 studentId, enrollment.getCourseCode());

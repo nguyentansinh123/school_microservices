@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+for topic in pushUserFromAuthServiceToStudentServiceTopic attendance-events enrollment-events attendance-events.DLT enrollment-events.DLT; do
+  docker compose exec -T kafka1 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka1:29092 \
+    --create --if-not-exists --topic "$topic" --partitions 6 --replication-factor 3 --config min.insync.replicas=2
+done
