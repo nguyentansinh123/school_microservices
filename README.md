@@ -1,948 +1,168 @@
-# 🎓 School Microservices Management System
+# School Microservices Management System
 
-Cụm dữ liệu local gồm Kafka KRaft, PostgreSQL/Citus và Redis. Hướng dẫn khởi động, kiểm tra sự cố và phục hồi nằm trong [runbook vận hành](ops/README.md).
+Hệ thống quản lý trường học viết bằng Java 21, Spring Boot 3.5 và Spring Cloud Gateway. Người dùng gọi API qua gateway để quản lý tài khoản, học sinh, người giám hộ, lớp học, lịch học, đăng ký môn và điểm danh. Analytics xử lý sự kiện từ Kafka để tổng hợp báo cáo cho dashboard và từng lớp.
 
+## Kiến trúc
 
-A comprehensive, distributed educational management platform built with **Java 21** and **Spring Boot 3.5**. This project showcases a modern microservices architecture designed for scalability, high-performance, and maintainability in educational institutions.
+| Module | Cổng HTTP | Database | Trách nhiệm |
+| --- | --- | --- | --- |
+| [API Gateway](api-gateway/) | 4004 | | Chuyển tiếp request, xác thực JWT cho route Student, Course và Analytics |
+| [Auth Service](auth-service/) | 4000 | `auth_db` | Đăng ký, đăng nhập, refresh token, hồ sơ cá nhân, vai trò và quyền |
+| [Student Service](student-service/) | 4001 | `student_db` | Hồ sơ học sinh, người giám hộ, đăng ký lớp, điểm danh và thông báo vắng học qua email |
+| [School Course Service](school-course-service/) | 4003 | `course_db` | Môn học, lớp học, giảng viên và thời khóa biểu. Cung cấp gRPC trên cổng 4312 |
+| [Analytics Service](analytic-service/) | 4010 | `analytics_db` | Tổng hợp dữ liệu đăng ký và điểm danh. Dùng Redis để cache dashboard |
 
-[![Java Version](https://img.shields.io/badge/Java-21-blue.svg)](https://openjdk.java.net/projects/jdk/21/)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.7-brightgreen.svg)](https://spring.io/projects/spring-boot)
-[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-
-## Tra cứu qua API Gateway
-
-Gọi các route dưới đây bằng `GET` trên cổng `4004` với header `Authorization: Bearer <access-token>`. Các ID của lớp, đăng ký và lịch học có định dạng UUID.
-
-| Route | Kết quả |
-|---|---|
-| `/users/me` | Hồ sơ của tài khoản đang đăng nhập |
-| `/users/me/authorities` | Danh sách tên vai trò và quyền hiệu lực, đã loại trùng |
-| `/enrollments/{id}` | Chi tiết một đăng ký học, gồm trạng thái và học kỳ |
-| `/enrollments/courses/{courseId}?page=0&size=20` | Danh sách đăng ký của lớp, gồm cả đăng ký đã rút. Trang đầu là 0 |
-| `/courses/{courseId}/schedules` | Thời khóa biểu của lớp, sắp xếp theo thứ và giờ bắt đầu |
-| `/schedules/{id}` | Chi tiết buổi học, gồm phòng và khung giờ |
-| `/schedules?day=MONDAY` | Lịch các lớp cùng thứ, sắp xếp theo giờ bắt đầu |
-| `/analytics/courses/{courseId}/enrollments` | Thống kê đăng ký của lớp đã được Kafka consumer tổng hợp |
-| `/analytics/courses/{courseId}/attendance?startDate=2026-01-01&endDate=2026-01-31` | Thống kê điểm danh theo ngày, bao gồm cả hai ngày biên |
-
-Dùng `PUT /subjects/{id}` với JSON chứa `name` và `department` để cập nhật môn học.
-
-Tra cứu chi tiết theo ID trả `404` khi chưa có dữ liệu. Lịch của lớp đã tồn tại nhưng chưa có buổi học trả `[]`. Báo cáo điểm danh trả `400` nếu ngày kết thúc đứng trước ngày bắt đầu.
-
-## 📋 Table of Contents
-
-- [System Architecture](#-system-architecture)
-- [Microservices Overview](#-microservices-overview)
-- [Tech Stack](#-tech-stack)
-- [Key Features](#-key-features)
-- [Project Structure](#-project-structure)
-- [Getting Started](#-getting-started)
-- [Configuration](#%EF%B8%8F-configuration)
-- [API Documentation](#-api-documentation)
-- [Communication Patterns](#-communication-patterns)
-- [Security](#-security)
-- [Testing](#-testing)
-- [Deployment](#-deployment)
-- [Contributing](#-contributing)
-
-## 🏗 System Architecture
-
-The system is composed of **five specialized microservices** and a **centralized API Gateway**:
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         API Gateway (Port 4004)                 │
-│         Spring Cloud Gateway + JWT Validation Filters            │
-└─────────────────────────────────────────────────────────────────┘
-                               │
-        ┌──────────────────────┼──────────────────────┐
-        │                      │                       │
-┌───────▼──────┐      ┌────────▼────────┐    ┌────────▼─────────┐
-│ Auth Service │      │ Student Service │    │  Course Service  │
-│  (Port 4000) │      │   (Port 4001)   │    │   (Port 4003)    │
-│  PostgreSQL  │◄─────┤   PostgreSQL    │◄───┤   PostgreSQL     │
-└──────┬───────┘      └────────┬────────┘    └────────┬─────────┘
-       │ Kafka                 │ Kafka                 │ Kafka
-       │                       │ gRPC                  │ gRPC
-       └───────────────────────┼───────────────────────┘
-                               │
-                       ┌───────▼────────┐
-                       │Analytics Service│
-                       │  (Port 4010)    │
-                       │   PostgreSQL    │
-                       └─────────────────┘
+```mermaid
+flowchart LR
+    Client --> Gateway["API Gateway · 4004"]
+    Gateway --> Auth["Auth · 4000"]
+    Gateway --> Student["Student · 4001"]
+    Gateway --> Course["Course · 4003"]
+    Gateway --> Analytics["Analytics · 4010"]
+    Student -->|gRPC · 4312| Course
+    Auth -->|Sự kiện đăng ký tài khoản| Kafka["Kafka KRaft"]
+    Kafka -->|Tạo hồ sơ học sinh| Student
+    Kafka -->|Tạo hồ sơ giảng viên| Course
+    Student -->|Đăng ký và điểm danh| Kafka
+    Kafka -->|Tổng hợp báo cáo| Analytics
+    Analytics --> Redis["Redis"]
+    Analytics --> Citus["PostgreSQL / Citus"]
 ```
 
-### Architecture Highlights
+Các backend sở hữu database riêng. Trong môi trường local, bốn database nằm trên cùng PostgreSQL coordinator. Bảng thống kê điểm danh của Analytics được phân phối sang hai Citus worker.
 
-- **Centralized Entry Point**: API Gateway provides unified access to all services
-- **Event-Driven Communication**: Apache Kafka for asynchronous messaging
-- **High-Performance RPC**: gRPC for synchronous service-to-service communication
-- **Database Per Service**: Each microservice manages its own PostgreSQL database
-- **JWT-Based Security**: RSA-signed tokens for authentication and authorization
+## Chạy local
 
-## 🎯 Microservices Overview
+Cần **Java 21**, **Maven** và **Docker Compose v2**. Chạy các lệnh từ thư mục gốc của repo.
 
-### 1. **API Gateway** (Port 4004)
-- **Framework**: Spring Cloud Gateway (WebFlux)
-- **Responsibilities**:
-  - Single entry point for all client requests
-  - Custom JWT validation filter
-  - Dynamic routing and load balancing
-  - Request/response transformation
-  - Security routing (public vs protected endpoints)
-
-**Key Routes**:
-```yaml
-/auth/**        → Auth Service (Public)
-/students/**    → Student Service (Protected)
-/courses/**     → Course Service (Protected)
-/analytics/**   → Analytics Service (Protected)
-```
-
-### 2. **Auth Service** (Port 4000)
-- **Framework**: Spring Boot + Spring Security
-- **Database**: PostgreSQL
-- **Responsibilities**:
-  - User registration and authentication
-  - Role-Based Access Control (RBAC)
-  - Permission management
-  - RSA-signed JWT token generation
-  - User profile management
-  - Password reset and email verification
-
-**Key Entities**:
-- `User`: Core user entity with email, phone, and profile details
-- `Role`: User roles (ADMIN, TEACHER, STUDENT, PARENT)
-- `Permission`: Granular permissions (admin: read, admin:write, etc.)
-
-**Technologies**:
-- Spring Security + JWT
-- BCrypt password encoding
-- RSA public/private key pair for token signing
-- Apache Kafka producer (publishes user creation events)
-
-### 3. **Student Service** (Port 4001)
-- **Framework**: Spring Boot
-- **Database**: PostgreSQL
-- **Responsibilities**:
-  - Student profile management
-  - Guardian/parent information
-  - Attendance tracking
-  - Enrollment management
-  - Email notifications to guardians
-
-**Key Entities**:
-- `Student`: Student profiles with personal information
-- `Guardian`: Parent/guardian contact details
-- `Attendance`: Daily attendance records
-- `Enrollment`: Course enrollment records
-
-**Technologies**:
-- Spring Data JPA
-- Spring Mail + Thymeleaf (email templates)
-- Apache Kafka consumer (receives user creation events)
-- gRPC client (calls Course Service)
-- Swagger/OpenAPI documentation
-
-### 4. **School Course Service** (Port 4003)
-- **Framework**: Spring Boot
-- **Database**: PostgreSQL
-- **Responsibilities**:
-  - Course/subject management
-  - Teacher assignments
-  - Class schedules
-  - Academic calendar
-  - Grading and assessments
-
-**Key Entities**: 
-- `Course`: Academic courses/subjects
-- `Teacher`: Teacher information and assignments
-- `Schedule`: Class timetables
-- `Grade`: Student grades and assessments
-
-**Technologies**:
-- Spring Data JPA
-- gRPC server (Port 4312) - exposes course data to other services
-- Apache Kafka consumer (receives enrollment events)
-- Swagger/OpenAPI documentation
-
-### 5. **Analytics Service** (Port 4010)
-- **Framework**: Spring Boot
-- **Database**: PostgreSQL
-- **Responsibilities**:
-  - Real-time dashboard data aggregation
-  - Attendance statistics and reporting
-  - Enrollment metrics
-  - Performance analytics
-  - Automated report generation
-
-**Technologies**:
-- Spring Data JPA
-- Apache Kafka consumer (receives events from all services)
-- Event-driven data processing
-- Swagger/OpenAPI documentation
-
-## 🛠 Tech Stack
-
-### Core Technologies
-
-| Category | Technology | Version |
-|----------|-----------|---------|
-| **Language** | Java | 21 |
-| **Framework** | Spring Boot | 3.5.6 - 3.5.7 |
-| **Build Tool** | Maven | 3.9.9 |
-| **Database** | PostgreSQL | Latest |
-| **In-Memory DB** | H2 Database | (for testing) |
-| **API Gateway** | Spring Cloud Gateway | 2025.0.0 |
-| **Security** | Spring Security | 3.5.x |
-| **JWT Library** | jjwt | 0.12.6 |
-| **Message Broker** | Apache Kafka | Latest |
-| **RPC Framework** | gRPC | 1.76.0 |
-| **Serialization** | Protocol Buffers | 4.32.1 |
-| **Email** | Spring Mail | 3.5.x |
-| **Template Engine** | Thymeleaf | 3.5.x |
-| **API Documentation** | SpringDoc OpenAPI | 2.7.0 |
-| **Logging** | Logback | 1.5.19 |
-| **Utilities** | Apache Commons Lang3 | 3.18.0 |
-| **DevOps** | Docker + Docker Compose | Latest |
-
-### Spring Ecosystem
-
-- **Spring Data JPA**: Database access and ORM
-- **Spring Validation**: Request validation
-- **Spring Web**: RESTful APIs
-- **Spring Cloud Gateway**: API Gateway
-- **Spring Security**: Authentication & Authorization
-- **Spring Kafka**: Event streaming
-- **Spring gRPC**: High-performance RPC
-
-## ✨ Key Features
-
-### 🔐 Advanced Security
-
-1. **RSA-Signed JWT Tokens**
-   - Public/private key pair encryption
-   - Secure token generation and validation
-   - Configurable token expiration
-   - Refresh token support
-
-2. **Role-Based Access Control (RBAC)**
-   ```java
-   @PreAuthorize("hasAuthority('admin: write')")
-   public ResponseEntity<Void> registerTeacher(@Valid @RequestBody RegistrationRequest request)
-   ```
-   - Granular permission system
-   - Role hierarchy (ADMIN > TEACHER > STUDENT)
-   - Method-level security annotations
-
-3. **API Gateway Security**
-   - Custom JWT validation filter
-   - Public endpoint bypass
-   - Automatic token extraction and validation
-
-### 📡 Communication Patterns
-
-1. **Synchronous Communication (gRPC)**
-   ```
-   Student Service ──gRPC──> Course Service
-   (Get course details, teacher info, schedules)
-   ```
-   - Type-safe contracts via Protocol Buffers
-   - High-performance binary serialization
-   - Bidirectional streaming support
-
-2. **Asynchronous Communication (Kafka)**
-   ```
-   Auth Service ──Kafka──> Student Service
-   (New student/teacher registration events)
-   
-   Student Service ──Kafka──> Analytics Service
-   (Attendance & enrollment events)
-   
-   Course Service ──Kafka──> Analytics Service
-   (Grading & course events)
-   ```
-   - Event-driven architecture
-   - Decoupled services
-   - Real-time data processing
-
-### 📧 Automated Notifications
-
-- Email notifications for: 
-  - Student absence warnings to guardians
-  - New enrollment confirmations
-  - Grade updates
-  - Account verification
-
-- Thymeleaf-based HTML email templates
-- Configurable SMTP settings
-
-### 📊 Analytics & Reporting
-
-- Real-time dashboard metrics
-- Attendance statistics
-- Enrollment trends
-- Performance reports
-- Event-sourced data aggregation
-
-## 📁 Project Structure
-
-```
-school_microservices/
-├── api-gateway/
-│   ├── src/
-│   │   ├── main/
-│   │   │   ├── java/com/caffein/apigateway/
-│   │   │   │   ├── filter/              # JWT validation filter
-│   │   │   │   └── config/              # Gateway configuration
-│   │   │   └── resources/
-│   │   │       └── application.yml      # Gateway routes
-│   │   └── test/
-│   ├── Dockerfile
-│   └── pom.xml
-│
-├── auth-service/
-│   ├── src/
-│   │   ├── main/
-│   │   │   ├── java/com/caffein/authservice/
-│   │   │   │   ├── config/
-│   │   │   │   │   ├── jwtConfig/       # JWT service, filters
-│   │   │   │   │   ├── SecurityConfig.java
-│   │   │   │   │   └── BeanConfig.java
-│   │   │   │   ├── controller/          # REST controllers
-│   │   │   │   ├── service/             # Business logic
-│   │   │   │   ├── repository/          # JPA repositories
-│   │   │   │   ├── model/               # Entities (User, Role, Permission)
-│   │   │   │   ├── request/             # DTOs
-│   │   │   │   └── kafka/producer/      # Kafka producers
-│   │   │   └── resources/
-│   │   │       ├── application.properties
-│   │   │       ├── private_key.pem      # RSA private key
-│   │   │       └── public_key.pem       # RSA public key
-│   │   └── test/
-│   ├── Dockerfile
-│   └── pom.xml
-│
-├── student-service/
-│   ├── src/
-│   │   ├── main/
-│   │   │   ├── java/com/caffein/studentservice/
-│   │   │   │   ├── controller/
-│   │   │   │   ├── service/
-│   │   │   │   ├── repository/
-│   │   │   │   ├── model/               # Student, Guardian, Attendance
-│   │   │   │   ├── dto/
-│   │   │   │   ├── kafka/consumer/      # Kafka consumers
-│   │   │   │   ├── grpc/client/         # gRPC client for Course Service
-│   │   │   │   └── email/               # Email service + templates
-│   │   │   └── resources/
-│   │   │       ├── application.properties
-│   │   │       └── templates/           # Thymeleaf email templates
-│   │   └── test/
-│   ├── Dockerfile
-│   └── pom.xml
-│
-├── school-course-service/
-│   ├── src/
-│   │   ├── main/
-│   │   │   ├── java/com/caffein/schoolcourseservice/
-│   │   │   │   ├── controller/
-│   │   │   │   ├── service/
-│   │   │   │   ├── repository/
-│   │   │   │   ├── model/               # Course, Teacher, Schedule
-│   │   │   │   ├── dto/
-│   │   │   │   ├── kafka/consumer/
-│   │   │   │   └── grpc/server/         # gRPC server implementation
-│   │   │   └── resources/
-│   │   │       ├── application.properties
-│   │   │       └── proto/               # Protocol Buffer definitions
-│   │   └── test/
-│   ├── Dockerfile
-│   └── pom.xml
-│
-├── analytic-service/
-│   ├── src/
-│   │   ├── main/
-│   │   │   ├── java/com/caffein/analyticservice/
-│   │   │   │   ├── controller/
-│   │   │   │   ├── service/
-│   │   │   │   ├── repository/
-│   │   │   │   ├── model/               # Analytics entities
-│   │   │   │   └── kafka/consumer/      # Kafka event consumers
-���   │   │   └── resources/
-│   │   │       └── application.properties
-│   │   └── test/
-│   ├── Dockerfile
-│   └── pom.xml
-│
-├── api-request/                         # Postman/HTTP request collections
-├── docker-compose.yml                   # (if exists)
-├── pom.xml                              # Parent POM (if multi-module)
-└── README.md
-```
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-- **JDK 21** ([Download](https://adoptium.net/))
-- **Maven 3.9+** ([Download](https://maven.apache.org/download.cgi))
-- **Docker & Docker Compose** ([Download](https://www.docker.com/))
-- **PostgreSQL** (for local development without Docker)
-- **Apache Kafka** (for local development without Docker)
-
-### Option 1: Running with Docker (Recommended)
+### 1. Khởi động hạ tầng dữ liệu
 
 ```bash
-# 1. Clone the repository
-git clone https://github.com/nguyentansinh123/school_microservices.git
-cd school_microservices
-
-# 2. Build all services
-mvn clean install -DskipTests
-
-# 3. Start infrastructure and services
-docker-compose up -d
-
-# 4. Check service health
-docker-compose ps
-
-# 5. View logs
-docker-compose logs -f [service-name]
+read -r -s -p 'PostgreSQL password: ' POSTGRES_PASSWORD
+echo
+export POSTGRES_PASSWORD
+docker compose up -d
+docker compose ps
 ```
 
-**Services will be available at**:
-- API Gateway: `http://localhost:4004`
-- Auth Service: `http://localhost:4000`
-- Student Service: `http://localhost:4001`
-- Course Service: `http://localhost:4003`
-- Analytics Service: `http://localhost:4010`
-
-### Option 2: Running Locally
-
-#### 1. Start Infrastructure
+Chạy đoạn nhập mật khẩu trên trong Bash. Chờ ba PostgreSQL node báo `healthy` và các broker sẵn sàng nhận kết nối rồi khởi tạo database, shard và Kafka topic.
 
 ```bash
-# Start PostgreSQL
-docker run -d --name postgres \
-  -e POSTGRES_USER=admin_user \
-  -e POSTGRES_PASSWORD=password \
-  -p 5432:5432 \
-  postgres:latest
-
-# Start Kafka (with Zookeeper)
-docker-compose up -d zookeeper kafka
+docker compose exec -T coordinator psql -U postgres analytics_db < ops/init-shards.sql
+ops/init-topics
 ```
 
-#### 2. Configure Each Service
+| Thành phần | Địa chỉ trên host |
+| --- | --- |
+| PostgreSQL coordinator | `localhost:55432` |
+| Kafka bootstrap servers | `localhost:9092,localhost:9093,localhost:9094` |
+| Redis | `localhost:56379` |
 
-Create `application-dev.properties` for each service (see [Configuration](#%EF%B8%8F-configuration) section).
+### 2. Chạy từng ứng dụng
 
-#### 3. Start Services
+Chạy mỗi lệnh Maven trong một terminal riêng. Export cùng giá trị `POSTGRES_PASSWORD` ở mỗi terminal chạy backend. Profile `resilient` cấu hình kết nối PostgreSQL, Kafka và cổng HTTP theo bảng ở trên.
 
 ```bash
-# Terminal 1 - Auth Service
-cd auth-service
-mvn spring-boot:run
-
-# Terminal 2 - Student Service
-cd student-service
-mvn spring-boot:run
-
-# Terminal 3 - Course Service
-cd school-course-service
-mvn spring-boot:run
-
-# Terminal 4 - Analytics Service
-cd analytic-service
-mvn spring-boot:run
-
-# Terminal 5 - API Gateway
-cd api-gateway
-mvn spring-boot:run
+SPRING_PROFILES_ACTIVE=resilient mvn -f school-course-service/pom.xml spring-boot:run
+SPRING_PROFILES_ACTIVE=resilient mvn -f auth-service/pom.xml spring-boot:run
+SPRING_PROFILES_ACTIVE=resilient mvn -f student-service/pom.xml spring-boot:run
+SPRING_PROFILES_ACTIVE=resilient mvn -f analytic-service/pom.xml spring-boot:run
+mvn -f api-gateway/pom.xml spring-boot:run
 ```
 
-## ⚙️ Configuration
+Student Service đọc `MAIL_USERNAME` và `MAIL_PASSWORD` từ môi trường. Dùng thông tin SMTP thật để thử gửi email. Có thể đặt thêm `MAIL_HOST` và `MAIL_PORT` nếu dùng máy chủ SMTP khác mặc định `smtp.gmail.com:587`.
 
-### Environment Variables
+Gateway mặc định kết nối tới các backend trên `localhost`. Nếu backend chạy ở địa chỉ khác, dùng `AUTH_SERVICE_URL`, `STUDENT_SERVICE_URL`, `SCHOOL_COURSE_SERVICE_URL` và `ANALYTICS_SERVICE_URL` để cấu hình lại.
 
-Each service requires specific environment variables.  Here's a comprehensive guide:
+### 3. Đăng ký, đăng nhập và gọi API
 
-#### **Auth Service**
-
-```properties
-# Database
-SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/auth_db
-SPRING_DATASOURCE_USERNAME=admin_user
-SPRING_DATASOURCE_PASSWORD=password
-SPRING_JPA_HIBERNATE_DDL_AUTO=update
-
-# Kafka
-SPRING_KAFKA_PRODUCER_BOOTSTRAP_SERVERS=localhost:9092
-
-# JWT
-APP_SECURITY_JWT_ACCESS_TOKEN_EXPIRATION=86400000  # 1 day
-APP_SECURITY_JWT_REFRESH_TOKEN_EXPIRATION=604800000  # 7 days
-
-# Server
-SERVER_PORT=4000
-```
-
-#### **Student Service**
-
-```properties
-# Database
-SPRING_DATASOURCE_URL=jdbc: postgresql://localhost:5432/student_db
-SPRING_DATASOURCE_USERNAME=admin_user
-SPRING_DATASOURCE_PASSWORD=password
-SPRING_JPA_HIBERNATE_DDL_AUTO=update
-
-# Kafka
-SPRING_KAFKA_BOOTSTRAP_SERVERS=localhost:9092
-SPRING_KAFKA_CONSUMER_GROUP_ID=mysuperGroup
-
-# Email (for guardian notifications)
-SPRING_MAIL_HOST=smtp.gmail.com
-SPRING_MAIL_PORT=587
-SPRING_MAIL_USERNAME=your_email@gmail.com
-SPRING_MAIL_PASSWORD=your_app_password
-
-# Server
-SERVER_PORT=4001
-```
-
-#### **Course Service**
-
-```properties
-# Database
-SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/course_db
-SPRING_DATASOURCE_USERNAME=admin_user
-SPRING_DATASOURCE_PASSWORD=password
-SPRING_JPA_HIBERNATE_DDL_AUTO=update
-
-# Kafka
-SPRING_KAFKA_BOOTSTRAP_SERVERS=localhost:9092
-SPRING_KAFKA_CONSUMER_GROUP_ID=mysuperGroupnumbertwo
-
-# gRPC
-SPRING_GRPC_SERVER_PORT=4312
-SPRING_GRPC_SERVER_ENABLE_REFLECTION=true
-
-# Server
-SERVER_PORT=4003
-```
-
-#### **Analytics Service**
-
-```properties
-# Database
-SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/analytics_db
-SPRING_DATASOURCE_USERNAME=admin_user
-SPRING_DATASOURCE_PASSWORD=password
-SPRING_JPA_HIBERNATE_DDL_AUTO=update
-
-# Kafka
-SPRING_KAFKA_BOOTSTRAP_SERVERS=localhost:9092
-SPRING_KAFKA_CONSUMER_GROUP_ID=analytics-group
-
-# Server
-SERVER_PORT=4010
-```
-
-#### **API Gateway**
-
-```yaml
-server:
-  port: 4004
-
-# Service URLs
-AUTH_SERVICE_URL: http://localhost:4000
-STUDENT_SERVICE_URL:  http://localhost:4001
-SCHOOL_COURSE_SERVICE_URL:  http://localhost:4003
-ANALYTICS_SERVICE_URL: http://localhost:4010
-```
-
-### Docker Compose Configuration
-
-If you have a `docker-compose.yml`, ensure it includes:
-- PostgreSQL instances for each service
-- Apache Kafka + Zookeeper
-- All 5 microservices
-- Network configuration
-
-## 📚 API Documentation
-
-### Swagger/OpenAPI
-
-Each service exposes Swagger UI for API documentation:
-
-- **Student Service**: `http://localhost:4001/swagger-ui.html`
-- **Course Service**: `http://localhost:4003/swagger-ui.html`
-- **Analytics Service**: `http://localhost:4010/swagger-ui.html`
-
-### Sample API Endpoints
-
-#### **Auth Service** (via Gateway)
+Ví dụ sau dành cho một database mới. Nếu đã tạo tài khoản, dùng thông tin tài khoản đó ở bước đăng nhập.
 
 ```bash
-# Register new user
-POST http://localhost:4004/auth/register
-Content-Type: application/json
+GATEWAY=http://localhost:4004
 
-{
-  "firstName": "John",
-  "lastName": "Doe",
-  "email": "john.doe@example.com",
-  "phoneNumber": "+1234567890",
-  "password": "SecurePass123!"
-}
+curl -fsS -X POST "$GATEWAY/auth/register" \
+  -H 'Content-Type: application/json' \
+  --data '{"firstName":"Demo","lastName":"User","email":"demo@example.com","password":"School1!demo","cofirmPassword":"School1!demo","phoneNumber":"+12025550123"}'
 
-# Login
-POST http://localhost:4004/auth/login
-Content-Type: application/json
-
-{
-  "email": "john.doe@example.com",
-  "password": "SecurePass123!"
-}
-
-# Register student (admin only)
-POST http://localhost:4004/student/admin/register-student
-Authorization: Bearer {admin_token}
-Content-Type:  application/json
-
-{
-  "firstName": "Jane",
-  "lastName": "Smith",
-  "email": "jane.smith@school.edu",
-  "phoneNumber": "+0987654321",
-  "password": "StudentPass123!"
-}
+curl -fsS -X POST "$GATEWAY/auth/login" \
+  -H 'Content-Type: application/json' \
+  --data '{"email":"demo@example.com","password":"School1!demo"}'
 ```
 
-#### **Student Service** (via Gateway)
+Trường xác nhận mật khẩu trong API hiện có tên `cofirmPassword`. Sao chép giá trị `accessToken` từ phản hồi đăng nhập vào biến `TOKEN` rồi thử các request sau.
 
 ```bash
-# Get all students
-GET http://localhost:4004/students
-Authorization: Bearer {token}
+TOKEN='paste-access-token-here'
 
-# Add student attendance
-POST http://localhost:4004/students/{id}/attendance
-Authorization: Bearer {token}
-Content-Type: application/json
-
-{
-  "date": "2025-01-11",
-  "status": "PRESENT"
-}
-
-# Get student by ID
-GET http://localhost:4004/students/{id}
-Authorization: Bearer {token}
+curl -fsS "$GATEWAY/users/me" -H "Authorization: Bearer $TOKEN"
+curl -fsS "$GATEWAY/courses" -H "Authorization: Bearer $TOKEN"
+curl -fsS "$GATEWAY/analytics/dashboard" -H "Authorization: Bearer $TOKEN"
 ```
 
-#### **Course Service** (via Gateway)
+Các khóa RSA đi kèm repo nằm trong thư mục `keys/local-only` và phục vụ môi trường phát triển. Auth Service ký token. Gateway xác minh token trước khi chuyển tiếp các route được bảo vệ. Auth Service xác thực các route tài khoản và kiểm tra quyền quản trị cho thao tác phân quyền và tạo tài khoản học sinh hoặc giảng viên.
+
+## API qua Gateway
+
+Gọi các đường dẫn bên dưới trên cổng `4004`. Dùng `Authorization: Bearer <accessToken>` cho các API nghiệp vụ. Đăng ký, đăng nhập và refresh token là các API công khai.
+
+| Nghiệp vụ | Method và đường dẫn | Kết quả |
+| --- | --- | --- |
+| Tài khoản | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh` | Đăng ký, nhận token và làm mới token |
+| Hồ sơ | `GET /users/me`, `PATCH /users/me` | Xem và cập nhật hồ sơ cá nhân |
+| Quyền | `GET /users/me/authorities` | Xem quyền hiệu lực của tài khoản |
+| Tạo học sinh hoặc giảng viên | `POST /student/admin/register-student`, `POST /student/admin/register-teacher` | Tạo tài khoản theo vai trò với quyền `admin:write` |
+| Học sinh | `GET /students?search=Nguyen&page=0&size=20`, `GET /students/{id}`, `PUT /students/{id}` | Tìm kiếm, tra cứu và cập nhật học sinh |
+| Người giám hộ | `GET /students/{studentId}/guardians`, `POST /students/{studentId}/guardians` | Xem hoặc thêm người giám hộ |
+| Đăng ký lớp | `POST /enrollments`, `GET /enrollments/{id}`, `GET /enrollments/students/{studentId}` | Đăng ký lớp và tra cứu hồ sơ đăng ký |
+| Danh sách lớp | `GET /enrollments/courses/{courseId}?page=0&size=20` | Tra cứu đăng ký theo lớp, gồm cả đăng ký đã rút |
+| Rút môn | `DELETE /enrollments/{enrollmentId}/students/{studentId}` | Chuyển đăng ký sang trạng thái `WITHDRAWN` |
+| Điểm danh | `POST /attendance`, `GET /attendance/{recordId}`, `PUT /attendance/{recordId}`, `DELETE /attendance/{recordId}` | Quản lý bản ghi điểm danh |
+| Điểm danh theo buổi | `GET /attendance/courses/{courseId}/date/{date}` | Xem điểm danh theo lớp và ngày |
+| Lớp học | `GET /courses`, `POST /courses`, `GET /courses/{id}`, `PUT /courses/{id}`, `DELETE /courses/{id}` | Quản lý lớp. Danh sách hỗ trợ lọc theo môn, giảng viên, năm học và học kỳ |
+| Môn học | `GET /subjects`, `POST /subjects`, `GET /subjects/{id}`, `PUT /subjects/{id}`, `DELETE /subjects/{id}` | Quản lý tên môn và khoa phụ trách |
+| Giảng viên | `GET /teachers`, `PUT /teachers/{id}` | Tra cứu danh sách và cập nhật hồ sơ giảng viên |
+| Lịch học | `GET /courses/{courseId}/schedules`, `GET /schedules/{id}`, `GET /schedules?day=MONDAY` | Xem lịch theo lớp, theo buổi hoặc theo thứ |
+| Xếp lịch | `POST /courses/{courseId}/schedules`, `PUT /schedules/{id}`, `DELETE /schedules/{id}` | Thêm, sửa hoặc xóa buổi học |
+| Dashboard | `GET /analytics/dashboard` | Xem tổng hợp đăng ký, lượt vắng hôm nay và xu hướng điểm danh |
+| Báo cáo theo học kỳ | `GET /analytics/enrollments?academicYear=2026-2027&semester=1` | Xem thống kê đăng ký theo năm học và học kỳ |
+| Báo cáo theo lớp | `GET /analytics/courses/{courseId}/enrollments`, `GET /analytics/courses/{courseId}/attendance?startDate=2026-01-01&endDate=2026-01-31` | Xem thống kê đăng ký và điểm danh của lớp |
+
+ID nghiệp vụ dùng UUID. Ngày dùng định dạng `YYYY-MM-DD`. Khoảng ngày của báo cáo điểm danh tính cả hai đầu mút. API trả `400` nếu ngày kết thúc đứng trước ngày bắt đầu. Ví dụ request nằm trong [api-request](api-request/). Bốn backend có tài liệu OpenAPI tại `/v3/api-docs` trên cổng HTTP riêng.
+
+## Luồng dữ liệu và khả năng phục hồi
+
+1. **Đăng ký tài khoản.** Auth Service lưu tài khoản và sự kiện vào cùng một transaction PostgreSQL. Relay gửi sự kiện lên Kafka sau khi transaction commit. Student Service và Course Service dùng consumer group riêng để nhận cùng sự kiện rồi tạo hồ sơ theo vai trò.
+2. **Đăng ký lớp.** Student Service gọi Course Service qua gRPC để đọc thông tin lớp và sức chứa. Sau đó service lưu đăng ký và outbox trong cùng một transaction. Tạo điểm danh và rút môn cũng ghi sự kiện vào outbox của Student Service.
+3. **Cập nhật báo cáo.** Analytics Service đọc `enrollment-events` và `attendance-events`. Consumer lưu `eventId` cùng transaction cập nhật báo cáo để giảm nguy cơ đếm lặp khi relay gửi lại. Lỗi giải mã được lưu vào topic có hậu tố `.DLT`. Báo cáo cập nhật sau khi consumer xử lý sự kiện.
+4. **Đọc dashboard.** Analytics Service cache kết quả trong Redis tối đa 30 giây. Khi cache miss hoặc Redis lỗi, service đọc lại PostgreSQL. Cache có thể tự dựng lại từ dữ liệu gốc.
+
+Kafka dùng ba broker KRaft với replication factor 3, `min.insync.replicas=2` và producer `acks=all`. Cấu hình này cho phép ghi khi một broker ngừng và hai replica còn đồng bộ. Nếu Kafka ngừng ghi, các sự kiện đã commit tích lũy trong outbox và relay thử lại.
+
+Citus chia bảng `attendance_analytics` thành 16 shard trên hai worker. Mỗi shard có một placement. Nếu worker mất kết nối, truy vấn cần shard trên worker đó có thể thất bại cho đến khi worker hoạt động lại hoặc được phục hồi. Toàn bộ Compose stack local chạy trên cùng một host.
+
+## Backup, restore và xử lý sự cố
+
+[Runbook vận hành](ops/README.md) có các lệnh kiểm tra consumer lag, outbox, phân bố shard và quy trình phục hồi. Script snapshot hỗ trợ backup lạnh. Dừng các ứng dụng ghi dữ liệu trước khi backup. Script dừng sáu node PostgreSQL và Kafka, lưu volume kèm checksum rồi khởi động lại chúng.
 
 ```bash
-# Get all courses
-GET http://localhost:4004/courses
-Authorization: Bearer {token}
-
-# Create new course
-POST http://localhost:4004/courses
-Authorization: Bearer {token}
-Content-Type: application/json
-
-{
-  "name": "Mathematics 101",
-  "code": "MATH101",
-  "description": "Introduction to Calculus",
-  "credits": 3
-}
-
-# Assign teacher to course
-PUT http://localhost:4004/courses/{courseId}/teacher/{teacherId}
-Authorization: Bearer {token}
+ops/snapshot backup /path/to/new-school-snapshot
 ```
 
-#### **Analytics Service** (via Gateway)
+Bản sao gồm PostgreSQL, dữ liệu shard, Kafka log và consumer offsets. Khi phục hồi, dùng project Compose với volume trống, cùng phiên bản image và mật khẩu PostgreSQL. Redis dựng lại cache từ PostgreSQL. Xem [quy trình restore và xác minh dữ liệu](ops/README.md#backup-và-phục-hồi-cụm) trước khi chạy trên một cụm mới.
+
+## Kiểm thử
+
+Chạy test từng module từ thư mục gốc.
 
 ```bash
-# Get dashboard statistics
-GET http://localhost:4004/analytics/dashboard
-Authorization: Bearer {token}
-
-# Get attendance report
-GET http://localhost:4004/analytics/attendance? startDate=2025-01-01&endDate=2025-01-31
-Authorization: Bearer {token}
+for module in auth-service student-service school-course-service analytic-service api-gateway; do
+  mvn -f "$module/pom.xml" test || break
+done
 ```
 
-## 🔄 Communication Patterns
+Bộ test có kiểm tra khởi tạo Spring context, logic tài khoản, rollback và retry của outbox và HTTP route qua MockMvc. Runbook ghi lại các tình huống đã diễn tập trên Docker, gồm mất broker, Redis ngừng, bản tin lỗi và phục hồi từ bản sao.
 
-### 1. gRPC Communication
+## Tác giả
 
-**Course Service gRPC Server** (Port 4312):
-
-```protobuf
-// course.proto
-service CourseService {
-  rpc GetCourse(CourseRequest) returns (CourseResponse);
-  rpc GetTeacher(TeacherRequest) returns (TeacherResponse);
-  rpc GetSchedule(ScheduleRequest) returns (ScheduleResponse);
-}
-
-message CourseRequest {
-  string course_id = 1;
-}
-
-message CourseResponse {
-  string id = 1;
-  string name = 2;
-  string code = 3;
-  int32 credits = 4;
-}
-```
-
-**Student Service gRPC Client**:
-
-```java
-@Service
-@RequiredArgsConstructor
-public class CourseGrpcClient {
-    
-    private final CourseServiceGrpc.CourseServiceBlockingStub courseServiceStub;
-    
-    public CourseDTO getCourseDetails(String courseId) {
-        CourseRequest request = CourseRequest. newBuilder()
-            .setCourseId(courseId)
-            .build();
-            
-        CourseResponse response = courseServiceStub.getCourse(request);
-        return mapToDTO(response);
-    }
-}
-```
-
-### 2. Kafka Event Streaming
-
-**Auth Service Producer**:
-
-```java
-@Service
-@RequiredArgsConstructor
-public class UserProducer {
-    
-    private final KafkaTemplate<String, UserKafkaDTO> kafkaTemplate;
-    
-    public void publishUserCreated(User user) {
-        UserKafkaDTO dto = userMapper.toKafkaDTO(user);
-        kafkaTemplate.send("pushUserFromAuthServiceToStudentServiceTopic", dto);
-    }
-}
-```
-
-**Student Service Consumer**:
-
-```java
-@Service
-public class UserConsumer {
-    
-    @KafkaListener(topics = "pushUserFromAuthServiceToStudentServiceTopic", 
-                   groupId = "mysuperGroup")
-    public void consumeUserEvent(UserDTO userDTO) {
-        // Create student profile from user data
-        createStudentProfile(userDTO);
-    }
-}
-```
-
-## 🔒 Security
-
-### JWT Token Flow
-
-1. **User Login** → Auth Service generates RSA-signed JWT
-2. **Client Request** → Includes JWT in `Authorization:  Bearer {token}` header
-3. **API Gateway** → Validates JWT signature using public key
-4. **Microservice** → Receives validated request with user context
-
-### RSA Key Generation
-
-```bash
-# Generate private key
-openssl genrsa -out private_key.pem 2048
-
-# Extract public key
-openssl rsa -in private_key.pem -pubout -out public_key.pem
-```
-
-Place keys in `auth-service/src/main/resources/`:
-- `private_key.pem` (for token signing)
-- `public_key.pem` (for token validation - copy to gateway)
-
-### Permission Examples
-
-```java
-// Admin can create teachers
-@PreAuthorize("hasAuthority('admin:write')")
-public ResponseEntity<Void> registerTeacher(...)
-
-// Teachers can view all students
-@PreAuthorize("hasAuthority('teacher:read')")
-public ResponseEntity<List<Student>> getAllStudents(...)
-
-// Students can only view their own data
-@PreAuthorize("hasAuthority('student: read') and #id == principal.id")
-public ResponseEntity<Student> getStudent(@PathVariable String id)
-```
-
-## 🧪 Testing
-
-### Running Tests
-
-```bash
-# Run all tests
-mvn clean test
-
-# Run tests for specific service
-cd auth-service
-mvn test
-
-# Run with coverage
-mvn clean test jacoco:report
-```
-
-### Test Categories
-
-1. **Unit Tests**: Service layer, mappers, utilities
-2. **Integration Tests**: Repository tests with H2 database
-3. **API Tests**: Controller integration tests
-4. **Kafka Tests**: Consumer/producer integration tests (using embedded Kafka)
-5. **gRPC Tests**: RPC communication tests
-
-### Example Test
-
-```java
-@SpringBootTest
-@AutoConfigureMockMvc
-class StudentControllerTest {
-    
-    @Autowired
-    private MockMvc mockMvc;
-    
-    @Test
-    @WithMockUser(authorities = "teacher:read")
-    void shouldReturnAllStudents() throws Exception {
-        mockMvc.perform(get("/api/v1/students"))
-            .andExpect(status().isOk())
-            .andExpect(jsonPath("$").isArray());
-    }
-}
-```
-
-## 🚢 Deployment
-
-### Docker Build
-
-Each service has a multi-stage Dockerfile:
-
-```dockerfile
-# Build stage
-FROM maven:3.9.9-eclipse-temurin-21 AS builder
-WORKDIR /app
-COPY pom.xml .
-RUN mvn dependency:go-offline -B
-COPY src ./src
-RUN mvn clean package -DskipTests
-
-# Runtime stage
-FROM eclipse-temurin:21-jre AS runner
-WORKDIR /app
-COPY --from=builder /app/target/*. jar app.jar
-EXPOSE 4000
-ENTRYPOINT ["java", "-jar", "app.jar"]
-```
-
-### Kubernetes Deployment (Optional)
-
-```yaml
-apiVersion: apps/v1
-kind:  Deployment
-metadata:
-  name:  auth-service
-spec:
-  replicas: 3
-  selector:
-    matchLabels: 
-      app: auth-service
-  template:
-    metadata:
-      labels:
-        app: auth-service
-    spec:
-      containers:
-      - name: auth-service
-        image: school/auth-service:latest
-        ports:
-        - containerPort: 4000
-        env:
-        - name: SPRING_DATASOURCE_URL
-          value: jdbc:postgresql://postgres:5432/auth_db
-        - name: SPRING_KAFKA_PRODUCER_BOOTSTRAP_SERVERS
-          value: kafka:9092
-```
-
-### Production Checklist
-
-- [ ] Configure production database credentials
-- [ ] Set up monitoring (Prometheus + Grafana)
-- [ ] Enable distributed tracing (Sleuth + Zipkin)
-- [ ] Configure centralized logging (ELK stack)
-- [ ] Set up service discovery (Eureka/Consul)
-- [ ] Implement circuit breakers (Resilience4j)
-- [ ] Configure rate limiting
-- [ ] Enable HTTPS/TLS
-- [ ] Set up backup and disaster recovery
-- [ ] Configure auto-scaling
-
-## 🤝 Contributing
-
-Contributions are welcome! Please follow these steps:
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-### Code Style
-
-- Follow Java naming conventions
-- Use Lombok to reduce boilerplate
-- Write comprehensive Javadoc for public APIs
-- Maintain test coverage above 80%
-- Use SonarLint for code quality
-
-## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## 👨‍💻 Author
-
-**Nguyen Tan Sinh**
-- GitHub: [@nguyentansinh123](https://github.com/nguyentansinh123)
-
-## 🙏 Acknowledgments
-
-- Spring Boot team for excellent framework
-- Apache Kafka for event streaming
-- gRPC team for high-performance RPC
-- PostgreSQL community
-- OpenJDK contributors
-
----
-
-**⭐ Star this repository if you find it helpful!**
-
-For questions or support, please open an issue on GitHub. 
+Nguyễn Tấn Sinh. [GitHub @nguyentansinh123](https://github.com/nguyentansinh123)
